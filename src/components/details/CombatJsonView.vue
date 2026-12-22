@@ -53,7 +53,7 @@
             <td class="action">
               <div v-if="row.ensureCast || (row.actionName && row.actionName !== row.character)"
                    class="action-meta" :class="{subtle: row.steps.length}">
-                <CombatText v-if="row.actionName && row.actionName !== row.character" :text="row.actionName"/>
+                <span v-if="row.actionName && row.actionName !== row.character" class="action-name">{{ row.actionName }}</span>
                 <span v-if="row.ensureCast" class="ensure" :title="t('detail.combatRetry')">
                   <CheckCircleOutlined/>{{ t('detail.combatEnsureCast') }}
                 </span>

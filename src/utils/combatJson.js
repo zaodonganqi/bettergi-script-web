@@ -19,12 +19,13 @@ function fmtSec(x) {
   return `${n} 秒`;
 }
 
-// 动作名也可能含连续按键（例如「八重神子QEEE」「主CE」），只在显示时拆分。
+// 条件中引用的动作名仅作为标识符，不能把其中的字母或数字当成操作。
 export function combatTextParts(text) {
   const parts = [];
-  const tokens = /(?:(?<![a-z_])|(?<=主C))[eq]+(?![a-z_])|(?:\d+(?:\.\d+)?|\.\d+)\s*秒/gi;
+  const tokens = /「[^」]*」|(?<![a-z_])[eq]+(?![a-z_])|(?:\d+(?:\.\d+)?|\.\d+)\s*秒/gi;
   let start = 0;
   for (const {0: token, index} of text.matchAll(tokens)) {
+    if (token.startsWith('「')) continue;
     const prefix = text.slice(start, index);
     // 仅用时钟代替独立的等待指令，保留“按住”“重击”等动作及条件中的时间关系。
     const wait = token.endsWith('秒') && start === 0 && (prefix === '等 ' || prefix === '(等 ');
