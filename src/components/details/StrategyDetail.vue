@@ -39,10 +39,10 @@
           </a-button>
         </div>
       </div>
-      <div class="detail-readme">
-        <div v-if="script && script.desc && script.desc.trim()" class="desc-block">
+      <div ref="readme" class="detail-readme">
+        <div v-if="description" class="desc-block">
           <div class="desc-title">{{ $t('detail.desc') }}</div>
-          <div class="desc-content">{{ script.desc }}</div>
+          <div class="desc-content">{{ description }}</div>
           <div class="detail-tags">
             <div class="detail-tags-label">
               {{ $t('detail.roles') }}
@@ -74,6 +74,7 @@
             <span>{{ $t('detail.strategyFailed') }}</span>
           </div>
         </transition>
+        <CombatJsonView v-if="combatData" :key="script.path" :data="combatData"/>
         <div v-if="txtContent" class="txt-content-plain">{{ txtContent }}</div>
         <!-- 评论弹窗-->
         <Comment />
@@ -86,14 +87,16 @@
 </template>
 
 <script setup>
-import {computed, ref, watch} from 'vue';
+import {computed, ref, shallowRef, watch} from 'vue';
 import {useClipboard} from '@vueuse/core';
 import {message as Message, Spin as ASpin} from 'ant-design-vue';
 import {ReloadOutlined} from '@ant-design/icons-vue';
+import {isCombatFile, parseCombatFile} from '@/utils/combatJson';
 import {getRepoPath} from '@/utils/basePaths';
 import { subscribePaths } from '@/utils/subscription';
 import {useI18n} from 'vue-i18n';
 import Comment from "@/components/items/Comment.vue";
+import CombatJsonView from "@/components/details/CombatJsonView.vue";
 import {jumpToGitHub} from "@/utils/actions.js";
 import {useMainStore} from "@/stores/mainStore.js";
 
@@ -107,82 +110,60 @@ const {copy} = useClipboard();
 const isLoadingTxt = ref(false);
 const loadTxtError = ref(false);
 const txtContent = ref('');
+const readme = ref(null);
+const combatData = shallowRef(null);
+const description = computed(() => script.value?.desc?.trim() ? script.value.desc : combatData.value?.description);
 
 const isTxt404 = (path) => !!localStorage.getItem('txt404:' + path);
 const setTxt404 = (path) => {
   if (path) localStorage.setItem('txt404:' + path, '1');
 };
 
-const getRawTxtUrl = (path) => {
-  if (!path) return '';
-  // 兼容http/https外链
-  if (/^https?:\/\//i.test(path)) return path;
-  return getRepoPath() + path.replace(/\\/g, '/');
-};
-
+let pendingRequest;
 const fetchTxtContent = async (path) => {
-  if (!path) {
-    txtContent.value = '';
-    isLoadingTxt.value = false;
-    loadTxtError.value = false;
-    return;
-  }
-  if (isTxt404(path)) {
-    txtContent.value = '';
-    isLoadingTxt.value = false;
-    loadTxtError.value = false;
-    return;
-  }
-  isLoadingTxt.value = true;
-  loadTxtError.value = false;
   txtContent.value = '';
-  let txt = '';
-  let fetchError = null;
-  if (mainStore.isModeSingle) {
-    try {
-      const repoWebBridge = chrome.webview.hostObjects.repoWebBridge;
-      txt = await repoWebBridge.GetFile(path.replace(/\\/g, '/'));
-      if (txt === "404") {
-        setTxt404(path);
-        txtContent.value = '';
-        isLoadingTxt.value = false;
-        loadTxtError.value = false;
-        return;
-      }
-    } catch (e) {
-      fetchError = e;
-    }
-  } else {
-    const txtUrl = getRawTxtUrl(path);
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(txtUrl, {signal: controller.signal});
-      clearTimeout(timeoutId);
-      if (response.ok) {
-        txt = await response.text();
-      } else if (response.status === 404) {
-        setTxt404(path);
-        txtContent.value = '';
-        isLoadingTxt.value = false;
-        loadTxtError.value = false;
-        return;
-      } else {
-        fetchError = new Error('Load failed');
-      }
-    } catch (e) {
-      fetchError = e;
-    }
-  }
-  if (fetchError) {
-    txtContent.value = '';
-    isLoadingTxt.value = false;
-    loadTxtError.value = true;
-    return;
-  }
-  txtContent.value = txt;
+  combatData.value = null;
   isLoadingTxt.value = false;
   loadTxtError.value = false;
+  if (readme.value) readme.value.scrollTop = 0;
+  // JSON 策略可能在索引之后才同步到本地，不能让一次 404 永久隐藏动作表。
+  const combat = isCombatFile(path);
+  if (!path || (!combat && isTxt404(path))) return;
+
+  const request = new AbortController();
+  pendingRequest = request;
+  isLoadingTxt.value = true;
+  let timeout;
+  try {
+    const relative = path.replace(/\\/g, '/');
+    // 宿主 GetFile 也会进行 URL 解码，逐段编码以保留文件名中的 +、% 和 #。
+    const file = combat ? relative.split('/').map(encodeURIComponent).join('/') : relative;
+    let txt;
+    if (mainStore.isModeSingle) {
+      const bridge = chrome.webview.hostObjects.repoWebBridge;
+      txt = await bridge.GetFile(file);
+      if (txt === '404') {
+        if (!combat) return setTxt404(path);
+        throw new Error('Strategy not found');
+      }
+    } else {
+      timeout = setTimeout(() => request.abort(), 8000);
+      const url = /^https?:\/\//i.test(path) ? path : getRepoPath() + file;
+      const response = await fetch(url, {signal: request.signal});
+      if (response.status === 404 && !combat) return setTxt404(path);
+      if (!response.ok) throw new Error('Load failed');
+      txt = await response.text();
+    }
+    // WebView 的 GetFile 无法取消，切换策略后忽略上一次返回的正文。
+    if (request !== pendingRequest) return;
+    combatData.value = parseCombatFile(path, txt);
+    if (!combatData.value) txtContent.value = txt;
+  } catch {
+    if (request === pendingRequest) loadTxtError.value = true;
+  } finally {
+    clearTimeout(timeout);
+    if (request === pendingRequest) isLoadingTxt.value = false;
+  }
 };
 
 const retryLoadTxt = () => {
@@ -207,15 +188,12 @@ const handleSubscribe = async (item) => {
   }
 };
 
-// 监听脚本变化，设置加载状态
-watch(() => script.value, (newScript) => {
-  if (newScript && newScript.path) {
-    fetchTxtContent(newScript.path);
-  } else {
-    txtContent.value = '';
-    isLoadingTxt.value = false;
-    loadTxtError.value = false;
-  }
+watch(() => script.value?.path, (path, _, onCleanup) => {
+  fetchTxtContent(path);
+  onCleanup(() => {
+    pendingRequest?.abort();
+    pendingRequest = null;
+  });
 }, {immediate: true});
 </script>
 
