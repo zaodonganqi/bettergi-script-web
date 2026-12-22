@@ -394,15 +394,6 @@
   background-color: var(--color-primary);
 }
 
-/* 菜单动画 */
-.custom-menu-item {
-  transition: all var(--transition-fast) var(--ease-in-out);
-}
-
-.custom-menu-item:hover {
-  transform: translateX(4px);
-}
-
 /* 按钮动画 */
 .action-btn {
   transition: all var(--transition-fast) var(--ease-in-out);

@@ -11,7 +11,8 @@
         <span class="repo-title">{{ $t('sider.repoTitle') }}</span>
       </div>
       <div class="sider-menu-wrap">
-        <div class="menu-content">
+        <div class="menu-content" :style="menuStyle">
+          <div class="menu-highlight" aria-hidden="true"></div>
           <a-menu v-model:selectedKeys="mainStore.selectedMenu"
                   mode="vertical"
                   class="custom-menu"
@@ -23,7 +24,7 @@
               <span class="menu-icon">
                 <component :is="item.icon"/>
               </span>
-              <span class="menu-label">{{ item.label }}</span>
+              <span class="menu-label" :title="item.label">{{ item.label }}</span>
               <span v-if="item.count !== undefined" class="menu-count">{{ item.count }}</span>
             </a-menu-item>
           </a-menu>
@@ -550,6 +551,7 @@
 <script setup>
 import {computed, onMounted, onUnmounted, ref} from 'vue';
 import {useRoute, useRouter} from 'vue-router';
+import {theme as antdTheme} from 'ant-design-vue';
 import {useSettingsStore} from '@/stores/settingsStore.js';
 import { useUrlSync } from '@/utils/routerHelper.js'
 import {
@@ -583,6 +585,12 @@ import Announcement from "@/components/items/Announcement.vue";
 
 const mainStore = useMainStore();
 const settings = useSettingsStore();
+const {token} = antdTheme.useToken();
+const menuStyle = computed(() => ({
+  '--menu-index': mainStore.menuList.findIndex(item => item.key === mainStore.selectedMenu[0]),
+  '--menu-radius': `${token.value.Menu?.radiusItem ?? token.value.borderRadiusLG}px`,
+  '--menu-accent-weight': settings.selectedThemeName === 'dark' ? '52%' : '81%'
+}));
 const route = useRoute();
 const router = useRouter();
 
@@ -856,171 +864,106 @@ function onLocaleChange(val) {
 }
 
 .menu-content {
+  --menu-row-height: 40px;
+  --menu-gap: 4px;
+  position: relative;
+  padding: var(--menu-gap);
   overflow-y: auto;
   overflow-x: hidden;
-  border-radius: 6px;
   backdrop-filter: blur(5px);
 }
 
-.custom-menu {
-  width: 100%;
-  background-color: var(--bg-menu);
+/* 只移动选中底色，让图标、标题和数量始终对齐。 */
+.menu-highlight {
+  position: absolute;
+  pointer-events: none;
+  inset-inline: var(--menu-gap);
+  top: var(--menu-gap);
+  height: var(--menu-row-height);
+  border-radius: var(--menu-radius);
+  background-color: color-mix(in srgb, var(--color-primary) 11%, transparent);
+  transform: translateY(calc(var(--menu-index) * (100% + var(--menu-gap))));
+  transition: transform var(--transition-normal) var(--ease-out),
+              background-color var(--transition-fast), border-radius var(--transition-fast);
 }
 
-.custom-menu-item {
+.custom-menu.ant-menu {
+  position: relative;
+  background: transparent;
+  border: none;
+}
+
+.custom-menu :deep(.custom-menu-item) {
+  width: 100%;
+  height: var(--menu-row-height);
+  line-height: var(--menu-row-height);
+  margin: 0;
+  padding-inline: 17px 12px;
+  border-radius: var(--menu-radius);
+  transition: background-color var(--transition-fast), color var(--transition-fast),
+              border-radius var(--transition-fast);
+}
+
+.custom-menu :deep(.custom-menu-item + .custom-menu-item) {
+  margin-top: var(--menu-gap);
+}
+
+.custom-menu :deep(.custom-menu-item.ant-menu-item-selected) {
+  background: transparent;
+  color: color-mix(in srgb, var(--color-primary) var(--menu-accent-weight), var(--text-base));
+}
+
+.custom-menu :deep(.custom-menu-item:not(.ant-menu-item-selected):hover) {
+  background-color: color-mix(in srgb, var(--text-base) 5%, transparent);
+}
+
+.custom-menu :deep(.ant-menu-title-content) {
   display: flex;
   align-items: center;
-  font-size: 15px;
-  border-radius: 8px;
-  margin: 0 8px;
-  padding: 12px 16px !important;
-  min-width: 0;
-  height: auto;
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-  position: relative;
-  overflow: hidden;
-  transform-origin: left center;
-}
-
-/* 优化 Ant Design Vue Menu 组件的动画效果 */
-:deep(.ant-menu) {
-  border: none !important;
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-:deep(.ant-menu-item) {
-  width: 90%;
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94) !important;
-}
-
-:deep(.ant-menu-item:hover) {
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94) !important;
-}
-
-:deep(.ant-menu-item-selected) {
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94) !important;
-}
-
-/* 优化 Menu 展开/折叠动画 */
-:deep(.ant-menu-submenu-expand-icon) {
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-:deep(.ant-menu-submenu-title) {
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-:deep(.ant-menu-submenu-title:hover) {
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-/* 优化 Menu 子菜单动画 */
-:deep(.ant-menu-sub) {
-  animation: menuSlideIn 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-@keyframes menuSlideIn {
-  from {
-    opacity: 0;
-    transform: translateX(-10px) scaleX(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) scaleX(1);
-  }
-}
-
-:deep(.ant-menu-item-selected) {
-  background: var(--bg-item-selected);
-  color: var(--color-primary);
-  transform: translateX(8px);
-  box-shadow: 2px 6px 16px rgba(22, 119, 255, 0.2) !important;
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-:deep(.ant-menu-item-selected):hover {
-  background: var(--bg-item-selected);
-  box-shadow: 8px 8px 20px rgba(22, 119, 255, 0.25);
+  height: 100%;
 }
 
 .menu-icon {
-  margin-right: 10px;
-  font-size: 18px;
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  margin-inline-end: 10px;
+  transition: transform var(--transition-fast) var(--ease-out);
 }
 
-.custom-menu-item:hover .menu-icon {
-  transform: scale(1.15) rotate(5deg);
-  color: var(--color-primary);
+.menu-icon :deep(.anticon) {
+  font-size: 16px;
+}
+
+.custom-menu :deep(.custom-menu-item:active) .menu-icon {
+  transform: scale(0.9);
 }
 
 .menu-label {
-  flex: 1 1 0;
+  flex: 1;
   min-width: 0;
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.custom-menu-item:hover .menu-label {
-  color: var(--color-primary);
-  transform: translateY(-1px);
+.custom-menu :deep(.ant-menu-item-selected) .menu-label {
+  font-weight: 600;
 }
 
 .menu-count {
-  font-size: 13px;
-  margin-left: 8px;
   flex-shrink: 0;
-  color: var(--text-base3);
-  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-  background-color: var(--bg-container);
-  padding: 2px 8px;
-  border-radius: 12px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  min-width: 24px;
+  margin-inline-start: 6px;
+  line-height: 20px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-base2);
+  transition: color var(--transition-fast);
 }
 
-.custom-menu-item:hover .menu-count {
-  background-color: var(--color-primary);
-  color: white;
-  transform: scale(1.1) translateY(-2px);
-  box-shadow: 0 4px 8px rgba(22, 119, 255, 0.3);
-}
-
-/* 菜单项选中动画 */
-:deep(.ant-menu-item-selected)::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background-color: var(--color-primary);
-  border-radius: 0 4px 4px 0;
-}
-
-:deep(.ant-menu-item-selected) .menu-count {
-  background-color: var(--color-primary);
-  color: white;
-  transform: scale(1.1) translateY(-2px);
-  box-shadow: 0 4px 8px rgba(22, 119, 255, 0.3);
-}
-
-/* 菜单项点击效果 */
-.custom-menu-item::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 0;
-  height: 0;
-  border-radius: 50%;
-  background-color: rgba(22, 119, 255, 0.3);
-  transform: translate(-50%, -50%);
-  transition: width 0.6s, height 0.6s;
-}
-
-.custom-menu-item:active::after {
-  width: 300px;
-  height: 300px;
+.custom-menu :deep(.ant-menu-item-selected) .menu-count {
+  color: inherit;
 }
 
 .sider-footer {
