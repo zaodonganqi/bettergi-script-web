@@ -3,37 +3,43 @@
 
 const KEY_NAMES = {
   LBUTTON: '左键', RBUTTON: '右键', MBUTTON: '中键',
-  E: 'E', Q: 'Q', R: 'R', W: 'W', A: 'A', S: 'S', D: 'D',
-};
-
-const DIR_NAMES = {
-  W: '前进', A: '左移', S: '后退', D: '右移',
-  LBUTTON: '左键', RBUTTON: '右键', MBUTTON: '中键',
 };
 
 const MOVE_NAMES = {
   w: '前进', s: '后退', a: '左移', d: '右移',
-  W: '前进', S: '后退', A: '左移', D: '右移',
-};
-
-const CMP_TEXT = {
-  '>': (n) => `超过 ${n} 秒`,
-  '<': (n) => `少于 ${n} 秒`,
-  '>=': (n) => `达到 ${n} 秒`,
-  '<=': (n) => `不超过 ${n} 秒`,
-  '==': (n) => `正好 ${n} 秒`,
-  '!=': (n) => `不是 ${n} 秒`,
 };
 
 function keyName(raw) {
-  let base = String(raw || '').toUpperCase();
-  if (base.startsWith('VK_')) base = base.slice(3);
-  return DIR_NAMES[base] || KEY_NAMES[base] || base;
+  const base = raw.replace(/^VK_/i, '').toUpperCase();
+  return KEY_NAMES[base] || base;
 }
 
 function fmtSec(x) {
-  const n = Math.round(Number(x) * 100) / 100;
-  return `${n}s`;
+  const n = Number(Number(x).toFixed(4));
+  return `${n} 秒`;
+}
+
+// 动作名也可能含连续按键（例如「八重神子QEEE」「主CE」），只在显示时拆分。
+export function combatTextParts(text) {
+  const parts = [];
+  const tokens = /(?:(?<![a-z_])|(?<=主C))[eq]+(?![a-z_])|(?:\d+(?:\.\d+)?|\.\d+)\s*秒/gi;
+  let start = 0;
+  for (const {0: token, index} of text.matchAll(tokens)) {
+    const prefix = text.slice(start, index);
+    // 仅用时钟代替独立的等待指令，保留“按住”“重击”等动作及条件中的时间关系。
+    const wait = token.endsWith('秒') && start === 0 && (prefix === '等 ' || prefix === '(等 ');
+    const label = wait ? prefix.slice(0, -2) : prefix;
+    if (label) parts.push({type: 'text', text: label});
+    if (token.endsWith('秒')) {
+      const seconds = Number(token.slice(0, -1));
+      parts.push({type: 'time', text: `${seconds} 秒`, seconds, wait});
+    } else {
+      for (const key of token) parts.push({type: 'key', text: key.toUpperCase()});
+    }
+    start = index + token.length;
+  }
+  if (start < text.length) parts.push({type: 'text', text: text.slice(start)});
+  return parts;
 }
 
 // 按顶层逗号切分，避免拆开函数参数里的逗号
@@ -67,22 +73,22 @@ function parseSteps(action) {
       if (base === 'LBUTTON') steps.push(['attack', '普攻']);
       else if (base === 'E') steps.push(['skill', 'E']);
       else if (base === 'Q') steps.push(['skill', 'Q']);
-      else steps.push(['hold', `${keyName(base)} 键`]);
+      else steps.push(['hold', `点按 ${keyName(base)}`]);
       continue;
     }
 
-    if ((m = p.match(/^([eqEQ])(?:\((hold)\))?$/))) {
-      const label = m[1].toUpperCase();
+    if ((m = p.match(/^(e|q|skill|burst)(?:\((hold)\))?$/i))) {
+      const label = /^(e|skill)$/i.test(m[1]) ? 'E' : 'Q';
       steps.push(['skill', m[2] ? `长按 ${label}` : label]);
       continue;
     }
 
-    if ((m = p.match(/^attack(?:\(([\d.]+)\))?$/))) {
+    if ((m = p.match(/^(?:attack|普攻|普通攻击)(?:\(([\d.]+)\))?$/))) {
       steps.push(['attack', m[1] ? `普攻 ${fmtSec(m[1])}` : '普攻']);
       continue;
     }
 
-    if ((m = p.match(/^charge(?:\(([\d.]+)\))?$/))) {
+    if ((m = p.match(/^(?:charge|重击)(?:\(([\d.]+)\))?$/))) {
       steps.push(['charge', m[1] ? `重击 ${fmtSec(m[1])}` : '重击']);
       continue;
     }
@@ -92,13 +98,13 @@ function parseSteps(action) {
       continue;
     }
 
-    if (MOVE_NAMES[p]) {
-      steps.push(['move', MOVE_NAMES[p]]);
+    if (Object.hasOwn(MOVE_NAMES, p.toLowerCase())) {
+      steps.push(['move', MOVE_NAMES[p.toLowerCase()]]);
       continue;
     }
 
     if ((m = p.match(/^([wasdWASD])\(([\d.]+)\)$/))) {
-      steps.push(['move', `${MOVE_NAMES[m[1]] || m[1]} ${fmtSec(m[2])}`]);
+      steps.push(['move', `${MOVE_NAMES[m[1].toLowerCase()]} ${fmtSec(m[2])}`]);
       continue;
     }
 
@@ -111,13 +117,18 @@ function parseSteps(action) {
       steps.push(['move', '冲刺']);
       continue;
     }
-    if ((m = p.match(/^dash\(([\d.]+)\)$/))) {
+    if ((m = p.match(/^(?:dash|冲刺)\(([\d.]+)\)$/))) {
       steps.push(['move', `冲刺 ${fmtSec(m[1])}`]);
       continue;
     }
 
+    if ((m = p.match(/^click\((left|middle|right)\)$/i))) {
+      const button = {left: '左键', middle: '中键', right: '右键'}[m[1].toLowerCase()];
+      steps.push(['text', `点按${button}`]);
+      continue;
+    }
     if (p === 'check' || p === '检测') {
-      steps.push(['text', '战斗结束检查']);
+      steps.push(['text', '检查战斗是否结束']);
       continue;
     }
     if (p === 'ready' || p === '完成') {
@@ -135,8 +146,8 @@ function parseSteps(action) {
       continue;
     }
 
-    if ((m = p.match(/^walk\(\s*([wasdWASD])\s*,\s*([\d.]+)\s*\)$/))) {
-      steps.push(['move', `${MOVE_NAMES[m[1]] || m[1]} ${fmtSec(m[2])}`]);
+    if ((m = p.match(/^(?:walk|行走)\(\s*([wasdWASD])\s*,\s*([\d.]+)\s*\)$/))) {
+      steps.push(['move', `${MOVE_NAMES[m[1].toLowerCase()]} ${fmtSec(m[2])}`]);
       continue;
     }
 
@@ -191,93 +202,55 @@ function joinSteps(items) {
   return out;
 }
 
+// 只合并中间没有其他操作的按键。移动中冲刺等组合保留按下和松开的次序。
 function wrapHolds(items) {
   const out = [];
-  let i = 0;
-  while (i < items.length) {
+  for (let i = 0; i < items.length; i++) {
     const [kind, val] = items[i];
-
-    if (kind === 'other') {
-      let m = String(val).match(/^keydown\(([A-Za-z0-9_]+)\)$/);
-      if (m) {
-        const key = m[1];
-        let depth = 1;
-        let j = i + 1;
-        while (j < items.length) {
-          const [k2, v2] = items[j];
-          if (k2 === 'other' && new RegExp(`^keydown\\(${key}\\)$`).test(v2)) depth += 1;
-          else if (k2 === 'other' && new RegExp(`^keyup\\(${key}\\)$`).test(v2)) {
-            depth -= 1;
-            if (depth === 0) break;
-          }
-          j += 1;
-        }
-
-        const name = keyName(key);
-        const sep = /^[\x00-\x7F]+$/.test(name) ? ' ' : '';
-
-        if (j >= items.length) {
-          out.push(['hold', `按下${sep}${name}`]);
-          i += 1;
-          continue;
-        }
-
-        const inner = items.slice(i + 1, j);
-        const total = inner.reduce((acc, [k, v]) => (k === 'wait' ? acc + v : acc), 0);
-
-        if (inner.length === 1 && inner[0][0] === 'wait') {
-          if (total <= 0.05) out.push(['hold', `点按${sep}${name}`]);
-          else out.push(['hold', `按住${sep}${name} ${fmtSec(total)}`]);
-        } else {
-          const body = compressAll(joinSteps(wrapHolds(inner))).join(' → ');
-          const suffix = total ? `（共 ${fmtSec(total)}）` : '';
-          out.push(['hold', `按住${sep}${name}：${body}${suffix}`]);
-        }
-        i = j + 1;
-        continue;
-      }
-
-      m = String(val).match(/^keyup\(([A-Za-z0-9_]+)\)$/);
-      if (m) {
-        out.push(['hold', `松开 ${keyName(m[1])}`]);
-        i += 1;
-        continue;
-      }
+    const match = kind === 'other' && val.match(/^key(down|up)\(([A-Za-z0-9_]+)\)$/i);
+    if (!match) {
+      out.push(items[i]);
+      continue;
     }
-
-    out.push(items[i]);
-    i += 1;
+    const name = keyName(match[2]);
+    const key = /^[A-Z0-9_]+$/.test(name) ? ` ${name}` : name;
+    if (match[1].toLowerCase() === 'up') {
+      out.push(['hold', `松开${key}`]);
+      continue;
+    }
+    const hasWait = items[i + 1]?.[0] === 'wait';
+    const wait = hasWait ? items[i + 1][1] : 0;
+    const end = i + (hasWait ? 2 : 1);
+    if (items[end]?.[1] === `keyup(${match[2]})`) {
+      out.push(['hold', wait <= 0.05 ? `点按${key}` : `按住${key} ${fmtSec(wait)}`]);
+      i = end;
+    } else {
+      out.push(['hold', `按住${key}`]);
+    }
   }
   return out;
 }
 
-function compressAll(list) {
-  let out = [...list];
-  for (;;) {
-    const n = out.length;
-    let best = null;
-    for (let p = 1; p <= Math.floor(n / 2); p += 1) {
-      let s = 0;
-      while (s + p <= n) {
-        let reps = 0;
-        let i = s;
-        while (i + p <= n && out.slice(i, i + p).join('|') === out.slice(s, s + p).join('|')) {
-          reps += 1;
-          i += p;
-        }
-        if (reps >= 2) {
-          const score = p * reps;
-          if (!best || score > best.score) best = { score, s, p, reps };
-          s = i;
-        } else {
-          s += 1;
-        }
+// 用相邻片段的相等项数找重复连招，避免为每个候选片段反复 slice 和拼接字符串。
+function compressAll(steps) {
+  const result = [];
+  for (let start = 0; start < steps.length;) {
+    let length = 1;
+    let count = 1;
+    for (let size = 1; size <= 32 && start + size * 2 <= steps.length; size++) {
+      let matched = 0;
+      while (start + size + matched < steps.length &&
+             steps[start + matched] === steps[start + size + matched]) matched++;
+      const repeats = 1 + Math.floor(matched / size);
+      if (repeats > 1 && size * repeats >= 6 && size * repeats > length * count) {
+        length = size;
+        count = repeats;
       }
     }
-    if (!best || best.score < 6) return out;
-    const body = `(${out.slice(best.s, best.s + best.p).join(' → ')}) ×${best.reps}`;
-    out = [...out.slice(0, best.s), body, ...out.slice(best.s + best.score)];
+    result.push(count === 1 ? steps[start] : `(${steps.slice(start, start + length).join(' → ')}) ×${count}`);
+    start += length * count;
   }
+  return result;
 }
 
 export function translateAction(action) {
@@ -287,269 +260,240 @@ export function translateAction(action) {
 
 // ---------- 条件表达式 ----------
 
-function splitTop(expr, op) {
+// 只在括号外拆分，保留每层的逻辑分组和函数参数。
+function splitTop(expr, operators) {
   const parts = [];
-  let buf = '';
+  let start = 0;
   let depth = 0;
-  let i = 0;
-  while (i < expr.length) {
-    const ch = expr[i];
-    if (ch === '(') depth += 1;
-    else if (ch === ')') depth -= 1;
-    if (depth === 0 && expr.startsWith(op, i)) {
-      parts.push(buf);
-      buf = '';
-      i += op.length;
-      if (expr[i] === ' ') i += 1;
-      continue;
-    }
-    buf += ch;
-    i += 1;
+  for (let i = 0; i < expr.length; i++) {
+    if (expr[i] === '(') depth++;
+    if (expr[i] === ')') depth--;
+    if (depth !== 0) continue;
+    const op = operators.find((candidate) => expr.startsWith(candidate, i));
+    if (!op) continue;
+    parts.push(expr.slice(start, i).trim(), op);
+    i += op.length - 1;
+    start = i + 1;
   }
-  parts.push(buf);
-  return parts.map((x) => x.trim()).filter(Boolean);
+  parts.push(expr.slice(start).trim());
+  return parts;
 }
 
-function splitArgs(raw) {
-  const out = [];
-  let buf = '';
-  let depth = 0;
-  for (const ch of raw) {
-    if (ch === '(') depth += 1;
-    else if (ch === ')') depth -= 1;
-    if (ch === ',' && depth === 0) {
-      out.push(buf.trim());
-      buf = '';
-    } else {
-      buf += ch;
-    }
-  }
-  if (buf.trim()) out.push(buf.trim());
-  return out;
-}
-
-function stripOuterParens(expr) {
-  let s = String(expr || '').trim();
-  while (s.startsWith('(') && s.endsWith(')')) {
+function unwrap(expr) {
+  for (let n = 0; n < 32 && expr.startsWith('(') && expr.endsWith(')'); n++) {
     let depth = 0;
-    let wrapped = true;
-    for (let i = 0; i < s.length; i += 1) {
-      if (s[i] === '(') depth += 1;
-      else if (s[i] === ')') depth -= 1;
-      if (depth === 0 && i < s.length - 1) {
-        wrapped = false;
-        break;
+    for (let i = 0; i < expr.length - 1; i++) {
+      if (expr[i] === '(') depth++;
+      if (expr[i] === ')') depth--;
+      if (!depth) return expr;
+    }
+    if (depth !== 1) return expr;
+    expr = expr.slice(1, -1).trim();
+  }
+  return expr;
+}
+
+const numberPattern = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const comparison = { '>=': '≥', '<=': '≤', '==': '=', '!=': '≠', '>': '>', '<': '<', '=': '=' };
+const opposite = { '>': '≤', '<': '≥', '≥': '<', '≤': '>', '=': '≠', '≠': '=' };
+
+function countPeriod(start, end = 't') {
+  if (!start) return '';
+  const time = (s) => s.replace(/\s+/g, '').replace(/^t\(\)/i, 't');
+  const from = time(start);
+  const to = time(end);
+  if (/^t-[\d.]+$/.test(from)) {
+    if (to === 't') return `近 ${from.slice(2)} 秒内 `;
+    if (/^t-[\d.]+$/.test(to)) return `${from.slice(2)} 秒前至 ${to.slice(2)} 秒前 `;
+  }
+  if (numberPattern.test(from) && (to === 't' || numberPattern.test(to))) {
+    return to === 't' ? `开战 ${from} 秒后 ` : `开战后 ${from} 至 ${to} 秒内 `;
+  }
+  return null;
+}
+
+export function translateCondition(exprRaw, character = '', actionName = '') {
+  const source = String(exprRaw ?? '').trim();
+  if (!source) return '';
+  const target = (name) => {
+    if (!name || name === actionName) return '';
+    return /^-?\d+$/.test(name) ? `#${name}` : `「${name}」`;
+  };
+
+  function value(raw, op = '', depth = 0) {
+    if (depth > 32) return null;
+    const src = unwrap(raw);
+    if (numberPattern.test(src)) return { text: src, numeric: true };
+    const offset = src.match(/^t(?:\(\))?\s*([-+])\s*([\d.]+)$/i);
+    if (offset) return { text: `开战时长 ${offset[1]} ${offset[2]} 秒`, unit: '秒' };
+    const match = src.match(/^([a-z-]+)(?:\s*\((.*)\))?$/is);
+    if (!match) return null;
+    const fn = match[1].toLowerCase();
+    const args = match[2]?.trim() ? splitTop(match[2], [',']).filter((_, i) => i % 2 === 0) : [];
+    const [a, b, c] = args;
+    if (args.includes('')) return null;
+    if (!['min', 'max', 'count', 'last-exec', 'battle-time'].includes(fn) && args.length > 1) return null;
+    if (a && !['min', 'max'].includes(fn) && /[()&|*/]/.test(a)) return null;
+    const role = a && a !== character ? `${a} ` : '';
+    const subject = target(a);
+    const elapsed = (id) => !id ? '执行间隔' : id.startsWith('#') ? `距 ${id} 上次执行` : `距${id}上次执行`;
+
+    switch (fn) {
+      case 'e-ready':
+      case 'q-ready': return { text: `${role}${fn[0].toUpperCase()} 就绪`, negative: `${role}${fn[0].toUpperCase()} 未就绪` };
+      case 'in-party': return a ? { text: `${a}在队中`, negative: `${a}不在队中` } : null;
+      case 'onfield': return { text: '在场', negative: '不在场' };
+      case 'low-hp': return { text: '血量偏低', negative: '血量正常' };
+      case 'last-check': return { text: '距上次战斗检测', unit: '秒' };
+      case 't': return { text: '开战时长', unit: '秒' };
+      case 'e-cd': return { text: `${role}E 剩余冷却`, unit: '秒', fn, subject: a || character || '本角色' };
+      case 'since': return { text: elapsed(subject), unit: '秒', fn, subject: subject || '本动作' };
+      case 'count': {
+        const period = countPeriod(b, c);
+        if (period === null || args.length > 3) return null;
+        const prefix = period + (subject ? subject + ' ' : '');
+        return { text: prefix + (op ? '执行' : '执行次数'), unit: '次', prefix, period, fn, subject: subject || '本动作' };
       }
-    }
-    if (!wrapped) break;
-    s = s.slice(1, -1).trim();
-  }
-  return s;
-}
-
-const BARE_NAMES = {
-  'e-ready': 'E 就绪',
-  'q-ready': 'Q 就绪',
-  t: '战斗开始后',
-  'last-check': '距上次战斗结束检查',
-  onfield: '当前角色在场',
-  'low-hp': '血量偏低',
-  count: '执行次数',
-};
-
-function replaceBare(text) {
-  let out = text;
-  for (const [k, v] of Object.entries(BARE_NAMES)) {
-    out = out.replace(new RegExp(`\\b${k.replace(/-/g, '\\-')}\\b`, 'g'), v);
-  }
-  return out;
-}
-
-function transValue(raw, time = false) {
-  const src = String(raw ?? '').trim();
-  const m = src.match(/^([a-z-]+)\((.*)\)$/s);
-  if (!m) {
-    if (src === 'since') return time ? '距上次施放的时间' : '距上次施放';
-    return replaceBare(src);
-  }
-  const fn = m[1];
-  const args = splitArgs(m[2]);
-  const a0 = args[0] || '';
-
-  switch (fn) {
-    case 'e-ready':
-      return a0 ? `${a0} E 就绪` : 'E 就绪';
-    case 'q-ready':
-      return a0 ? `${a0} Q 就绪` : 'Q 就绪';
-    case 'in-party':
-      return a0 ? `队伍中有 ${a0}` : '在队伍中';
-    case 'onfield':
-      return a0 ? `${a0} 在场` : '当前角色在场';
-    case 'since': {
-      if (!a0) return time ? '距上次施放的时间' : '距上次施放';
-      if (/^-?[\d.]+$/.test(a0)) return time ? `距 Index ${a0} 的动作上次执行的时间` : `距 Index ${a0} 的动作`;
-      return time ? `距「${a0}」上次施放的时间` : `距「${a0}」`;
-    }
-    case 'last-exec': {
-      if (!a0) return time ? '距上次施放的时间' : '距上次施放';
-      if (/^-?[\d.]+$/.test(a0)) return `距 Index ${a0} 的动作上次施放`;
-      return `距上次「${a0}」`;
-    }
-    case 'count': {
-      if (!a0) return time ? '执行次数' : '执行次数';
-      if (/^-?[\d.]+$/.test(a0)) return `Index ${a0} 的动作执行次数`;
-      return `「${a0}」执行次数`;
-    }
-    case 'last-check':
-      return '距上次战斗结束检查';
-    case 'e-cd':
-      return a0 ? `${a0} 的 E 冷却` : 'E 冷却';
-    case 'q-cd':
-      return a0 ? `${a0} 的 Q 冷却` : 'Q 冷却';
-    case 'low-hp':
-      return a0 ? `${a0} 血量偏低` : '血量偏低';
-    case 't':
-      return '战斗开始后';
-    case 'battle-time':
-      return '战斗时长';
-    case 'min':
-    case 'max': {
-      const word = fn === 'min' ? '较近' : '较远';
-      const sinceArgs = args.map((a) => {
-        const mm = a.match(/^since\((.*)\)$/);
-        return mm ? mm[1] : null;
-      });
-      if (sinceArgs.length === 2 && sinceArgs.every(Boolean)) {
-        return `距「${sinceArgs[0]}」与「${sinceArgs[1]}」中${word}的一次`;
+      case 'last-exec':
+      case 'battle-time': {
+        if (!numberPattern.test(a) || (b && b !== 'true' && b !== 'false')) return null;
+        const label = fn === 'last-exec' ? elapsed(target(c)) : '开战时长';
+        return { text: `${label} ${b === 'false' ? '<' : '>'} ${a} 秒` };
       }
-      return `${args.map(transValue).join('、')} 中${word}的一次`;
-    }
-    default:
-      return raw;
-  }
-}
-
-const CMP_WORD = {
-  '>': '长于', '<': '短于', '>=': '不短于', '<=': '不长于', '==': '等于', '!=': '不等于',
-};
-
-function transCompare(term) {
-  if (term.includes('&&') || term.includes('||')) return translateCondition(term);
-
-  for (const op of ['>=', '<=', '==', '!=', '>', '<']) {
-    const parts = splitTop(term, op);
-    if (parts.length !== 2) continue;
-    const [left, right] = parts;
-    if (/^-?[\d.]+$/.test(right)) {
-      const phrase = CMP_TEXT[op] ? CMP_TEXT[op](right) : `${op} ${right}`;
-      return transValue(left) + phrase;
-    }
-    return `${transValue(left, true)} ${CMP_WORD[op]} ${transValue(right, true)}`;
-  }
-
-  return transValue(term);
-}
-
-function transTerm(termRaw) {
-  let term = stripOuterParens(String(termRaw || '').trim());
-  if (term === 'true') return '恒成立';
-  if (term === 'false') return '恒不成立';
-
-  let neg = false;
-  while (term.startsWith('!')) {
-    neg = true;
-    term = stripOuterParens(term.slice(1).trim());
-  }
-
-  const text = transCompare(term);
-  return neg ? `非（${text}）` : text;
-}
-
-export function translateCondition(exprRaw) {
-  const expr = stripOuterParens(exprRaw);
-  if (!expr) return '';
-
-  const ors = splitTop(expr, '||');
-  if (ors.length > 1) {
-    const parts = ors.map((x) => stripOuterParens(x));
-    const names = parts.map((p) => p.match(/^in-party\((.*)\)$/));
-    if (names.every(Boolean)) {
-      return `队伍中有 ${names.map((n) => n[1]).join('、')} 之一`;
-    }
-    return parts.map(translateCondition).join(' 或 ');
-  }
-
-  const ands = splitTop(expr, '&&');
-  if (ands.length > 1) {
-    const roles = new Set();
-    ands.forEach((t) => {
-      const m = t.trim().match(/^(?:e-ready|q-ready)\((.*?)\)$/);
-      if (m) roles.add(m[1]);
-    });
-    const texts = ands.map((t) => {
-      const ts = t.trim();
-      const m = ts.match(/^since\((.*?)\)\s*(>=|<=|==|!=|>|<)\s*(-?[\d.]+)$/);
-      if (m && roles.has(m[1])) {
-        const phrase = CMP_TEXT[m[2]] ? CMP_TEXT[m[2]](m[3]) : `${m[2]} ${m[3]}`;
-        return `距上次施放${phrase}`;
+      case 'min':
+      case 'max': {
+        const items = args.map((arg) => value(arg, '', depth + 1));
+        if (!items.length || items.some((item) => !item)) return null;
+        const first = items[0];
+        const same = items.every((item) => item.fn === first.fn && item.period === first.period);
+        const names = items.map((item) => item.subject).join('、');
+        const min = fn === 'min';
+        if (same && first.fn === 'since') return { text: min ? `距${names}最近一次执行` : `${names}距上次执行的最长时间`, unit: '秒' };
+        if (same && first.fn === 'e-cd') return { text: `${names}的 E 剩余冷却${min ? '最短' : '最长'}`, unit: '秒' };
+        if (same && first.fn === 'count' && ['>', '<', '≥', '≤'].includes(op)) {
+          const all = min === (op === '>' || op === '≥');
+          const subjects = items.map(item => item.subject).join(all ? '、' : ' 或 ');
+          return { text: `${first.period}${subjects} ${all ? '均' : ''}执行`, unit: '次' };
+        }
+        const unit = items.every((item) => item.unit === first.unit) ? first.unit : '';
+        return { text: `${min ? '最小值' : '最大值'}（${items.map((item) => item.text).join('、')}）`, unit };
       }
-      return transTerm(ts);
-    });
-    return texts.join(' 且 ');
+      default: return null;
+    }
   }
 
-  return transTerm(expr);
+  function condition(raw, parent = '', negated = false, depth = 0) {
+    const expr = unwrap(raw);
+    if (!expr || depth > 32) return null;
+    if (expr === 'true' || expr === 'false') return (expr === 'true') !== negated ? '' : '不触发';
+
+    for (const logical of ['||', '&&']) {
+      const split = splitTop(expr, [logical]);
+      if (split.length === 1) continue;
+      const parts = split.filter((_, i) => i % 2 === 0);
+      const or = logical === '||';
+      const group = or ? /^in-party\(([^(),]+)\)$/i : /^!\s*in-party\(([^(),]+)\)$/i;
+      const names = [];
+      const labels = [];
+      for (const part of parts) {
+        const member = unwrap(part).match(group);
+        if (member) names.push(member[1].trim());
+        else labels.push(condition(part, logical, false, depth + 1));
+      }
+      if (names.length) {
+        const list = names.join('、');
+        labels.unshift(or ? `队中有${list}${names.length > 1 ? '之一' : ''}` : `队中无${list}`);
+      }
+      if (labels.includes(null)) return null;
+      const visible = or ? labels.filter((s) => s !== '不触发') : labels.filter(Boolean);
+      if ((or && labels.includes('')) || (!or && !visible.length)) return negated ? '不触发' : '';
+      if (!visible.length || (!or && visible.includes('不触发'))) return negated ? '' : '不触发';
+      const text = visible.join(or ? ' 或 ' : '，');
+      if (negated) return `不满足（${text}）`;
+      return parent && parent !== logical && visible.length > 1 ? `（${text}）` : text;
+    }
+
+    const parts = splitTop(expr, Object.keys(comparison));
+    if (parts.length === 3) {
+      const [left, operator, right] = parts;
+      const op = negated ? opposite[comparison[operator]] : comparison[operator];
+      const lhs = value(left, op);
+      const rhs = value(right);
+      if (!lhs || !rhs) return null;
+      if (lhs.fn === 'count' && rhs.numeric) {
+        const zero = /^0(?:\.0+)?$/.test(rhs.text);
+        const one = /^1(?:\.0+)?$/.test(rhs.text);
+        if ((zero && ['=', '≤'].includes(op)) || (one && op === '<')) return lhs.prefix + '未执行过';
+        if ((zero && ['≠', '>'].includes(op)) || (one && op === '≥')) return lhs.prefix + '已执行过';
+      }
+      if (lhs.fn === 'since' && lhs.subject === '本动作' && rhs.fn === 'since' && op === '>') {
+        return `比 ${rhs.subject} 更久未执行`;
+      }
+      if (lhs.unit && rhs.numeric && (op === '>' || op === '<')) {
+        const word = op === '>' ? '超过' : lhs.unit === '秒' ? '不足' : '少于';
+        return `${lhs.text}${word} ${rhs.text} ${lhs.unit}`;
+      }
+      return `${lhs.text} ${op} ${rhs.text}${rhs.numeric && lhs.unit ? ' ' + lhs.unit : ''}`;
+    }
+    if (expr.startsWith('!')) return condition(expr.slice(1).trim(), parent, !negated, depth + 1);
+    const atom = value(expr);
+    if (!atom) return null;
+    return negated ? atom.negative || `不满足（${atom.text}）` : atom.text;
+  }
+
+  return condition(source) ?? source;
 }
 
 // ---------- 策略结构整理 ----------
 
-export function buildCombatRows(data) {
-  const src = data || {};
-  const info = src.Info || src.info || {};
-  const actions = src.Actions || src.actions || [];
+export const isCombatFile = path => /^combat[\\/].+\.json$/i.test(path);
 
-  // 按引擎的方式展开：主条件条目用 Index 作优先级，morePriorities 各用自己的 priority
-  const queue = [];
-  actions.forEach((a, i) => {
-    const index = a.Index ?? a.index ?? i;
-    const cond = (a.Condition && (a.Condition.Expression ?? a.Condition.expression))
-      || (a.condition && (a.condition.expression ?? a.condition.Expression)) || '';
-    queue.push({ action: a, priority: index, isExtra: false, index, condition: cond });
-    (a.MorePriorities || a.morePriorities || []).forEach((m) => {
-      queue.push({
-        action: a,
-        priority: (m && (m.Priority ?? m.priority)) ?? 0,
-        isExtra: true,
-        index,
-        condition: (m && (m.Expression ?? m.expression)) || '',
-      });
+export function parseCombatFile(path, text) {
+  if (!isCombatFile(path)) return null;
+  try {
+    const data = JSON.parse(text.replace(/^\uFEFF/, ''));
+    const actions = data?.Actions ?? data?.actions;
+    const info = data?.Info ?? data?.info ?? {};
+    const before = info.PreActions ?? info.preActions ?? [];
+    if (!Array.isArray(actions) || !Array.isArray(before)) return null;
+
+    const rows = [];
+    for (const [id, a] of actions.entries()) {
+      if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+      const ownIndex = a.Index ?? a.index ?? 0;
+      const character = a.Character ?? a.character ?? '';
+      const actionName = a.Name ?? a.name ?? '';
+      const action = a.Action ?? a.action ?? '';
+      const ensureCast = a.EnsureCast ?? a.ensureCast ?? false;
+      const extra = a.MorePriorities ?? a.morePriorities ?? [];
+      if (![character, actionName, action].every(x => typeof x === 'string') ||
+          typeof ensureCast !== 'boolean' || !Array.isArray(extra)) return null;
+
+      const steps = translateAction(action);
+      const conditions = [a.Condition ?? a.condition ?? {}, ...extra];
+      for (const [i, rule] of conditions.entries()) {
+        const condition = rule.Expression ?? rule.expression ?? '';
+        const priority = i ? (rule.Priority ?? rule.priority ?? 0) : ownIndex;
+        if (typeof rule !== 'object' || Array.isArray(rule) ||
+            typeof condition !== 'string' || !Number.isInteger(priority)) return null;
+        rows.push({
+          key: `${id}-${i}`, id, priority, ownIndex, isExtra: i > 0,
+          character, actionName, steps, ensureCast,
+          conditionText: translateCondition(condition, character, actionName),
+        });
+      }
+    }
+
+    // 同一优先级保持文件中的顺序，额外条件与主条件共用一个动作。
+    rows.sort((a, b) => a.priority - b.priority);
+    const preActions = before.map(raw => {
+      const prefix = raw.match(/^[^\s,()]+\s+(?=\S)/)?.[0] || '';
+      return prefix + translateAction(raw.slice(prefix.length)).join(' → ');
     });
-  });
-
-  queue.sort((x, y) => x.priority - y.priority);
-
-  const rows = queue.map((item, i) => {
-    const a = item.action;
-    const act = a.Action ?? a.action ?? '';
-    return {
-      key: `${item.priority}-${item.index}-${i}`,
-      priority: item.priority,
-      isExtra: item.isExtra,
-      ownIndex: item.index,
-      character: a.Character || a.character || '',
-      actionName: a.Name || a.name || '',
-      condition: item.condition,
-      conditionText: translateCondition(item.condition),
-      action: act,
-      actionText: translateAction(act).join(' → '),
-      ensureCast: !!(a.EnsureCast ?? a.ensureCast),
-    };
-  });
-
-  const preActions = (info.PreActions || info.preActions || []).map((s) => ({
-    raw: s,
-    text: translateAction(s).join(' → ') || s,
-  }));
-
-  return { preActions, rows };
+    const description = info.Description ?? info.description;
+    return { rows, preActions, description: typeof description === 'string' ? description : '' };
+  } catch {
+    // 格式不匹配时由详情页保留原文。
+    return null;
+  }
 }
